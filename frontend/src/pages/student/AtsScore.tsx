@@ -28,6 +28,13 @@ interface MissingKeywordDetail {
   importance: string;
 }
 
+interface EvidenceSnippetItem {
+  skill: string;
+  category: string;
+  snippet?: string;
+  confidence: string;
+}
+
 interface AtsResult {
   atsScore: number;
   scoreBreakdown: AtsScoreBreakdown;
@@ -55,12 +62,14 @@ interface AtsResult {
   keywordMatchScore?: number;
   categoryBreakdown?: CategoryBreakdownItem[];
   missingKeywordsDetails?: MissingKeywordDetail[];
+  evidenceSnippets?: EvidenceSnippetItem[];
   strengths?: string[];
   improvements?: string[];
   missingSections?: string[];
   ai?: { used: boolean; available: boolean };
   isAiGenerated?: boolean;
   warning?: string;
+  isConclusive?: boolean;
 }
 
 export default function AtsScore() {
@@ -74,11 +83,19 @@ export default function AtsScore() {
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
       const file = e.target.files[0];
-      if (file.type !== 'application/pdf') {
-        setError('Only PDF files are supported.');
+      const name = file.name.toLowerCase();
+      const isValid =
+        file.type === 'application/pdf' ||
+        name.endsWith('.pdf') ||
+        name.endsWith('.docx') ||
+        name.endsWith('.doc') ||
+        file.type.includes('word');
+
+      if (!isValid) {
+        setError('Only PDF and DOCX files are supported.');
         setResumeFile(null);
-      } else if (file.size > 5 * 1024 * 1024) {
-        setError('File size exceeds the 5MB limit.');
+      } else if (file.size > 10 * 1024 * 1024) {
+        setError('File size exceeds the 10MB limit.');
         setResumeFile(null);
       } else {
         setError(null);
@@ -106,11 +123,7 @@ export default function AtsScore() {
       });
 
       if (res.data?.success) {
-        if (res.data.data.warning) {
-          setError(res.data.data.warning);
-        } else {
-          setResult(res.data.data);
-        }
+        setResult(res.data.data);
       } else {
         setError('Failed to analyze resume. Please try again.');
       }
@@ -191,16 +204,16 @@ export default function AtsScore() {
                     </div>
                     <div>
                       <p className="font-medium text-text-primary mb-1">Upload your resume</p>
-                      <p className="text-sm text-text-muted">Supported format: PDF up to 5MB</p>
+                      <p className="text-sm text-text-muted">Supported formats: PDF or DOCX up to 10MB</p>
                     </div>
                     <label className="btn btn-primary inline-flex cursor-pointer">
-                      Select PDF
+                      Select Resume (PDF / DOCX)
                       <input 
                         type="file" 
-                        accept="application/pdf" 
+                        accept="application/pdf,.pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.docx,.doc" 
                         className="hidden" 
                         onChange={handleFileChange}
-                        aria-label="Upload Resume PDF"
+                        aria-label="Upload Resume Document"
                       />
                     </label>
                   </div>
@@ -237,11 +250,24 @@ export default function AtsScore() {
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            {result.warning && (
+              <div className="lg:col-span-3 p-4 rounded-lg bg-warning/10 border border-warning/30 flex items-start gap-3">
+                <AlertTriangle size={20} className="text-warning flex-shrink-0 mt-0.5" />
+                <div>
+                  <h4 className="text-sm font-bold text-warning">Parsing Notice</h4>
+                  <p className="text-xs text-text-secondary mt-0.5">{result.warning}</p>
+                </div>
+              </div>
+            )}
+
             <div className="lg:col-span-1 space-y-6">
               <Card className="flex flex-col items-center text-center p-8">
-                <h2 className="text-xs font-bold text-text-muted uppercase tracking-wider mb-2">
-                  ATS SCORE
+                <h2 className="text-xs font-bold text-text-muted uppercase tracking-wider mb-1">
+                  OPTIO JOB MATCH ESTIMATE
                 </h2>
+                <p className="text-[11px] text-text-muted mb-4 max-w-[240px]">
+                  Algorithmic estimate based on requirement matching and semantic relevance. Not an official score from Workday or Greenhouse.
+                </p>
                 
                 {resumeFile && (
                   <div className="mb-6 flex items-center gap-2 text-sm text-text-secondary bg-surface-2 px-3 py-1.5 rounded-md border border-border-subtle">
@@ -456,6 +482,44 @@ export default function AtsScore() {
                   <div className="text-sm text-text-muted italic">No specific skills found in the Job Description.</div>
                 )}
               </Card>
+
+              {/* MATCHED REQUIREMENTS WITH RESUME EVIDENCE */}
+              {Boolean(result.evidenceSnippets && result.evidenceSnippets.length > 0) && (
+                <Card>
+                  <div className="flex justify-between items-center mb-4">
+                    <h3 className="flex items-center gap-2 text-lg font-bold text-text-primary">
+                      <CheckCircle2 size={20} className="text-success" /> Matched Requirements with Resume Evidence
+                    </h3>
+                    <span className="text-xs px-2.5 py-1 rounded-full bg-success/10 text-success font-medium border border-success/20">
+                      Context-Verified
+                    </span>
+                  </div>
+                  <p className="text-xs text-text-secondary mb-4">
+                    Concrete evidence and technical snippets extracted from your experience and project descriptions:
+                  </p>
+                  <div className="space-y-3">
+                    {result.evidenceSnippets?.map((item, idx) => (
+                      <div key={idx} className="p-3 bg-surface-2 rounded-lg border border-border-subtle space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-sm text-text-primary">{item.skill}</span>
+                          <span className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded ${
+                            item.confidence === 'VERIFIED_WITH_EVIDENCE'
+                              ? 'bg-success/15 text-success border border-success/30'
+                              : 'bg-info/15 text-info border border-info/30'
+                          }`}>
+                            {item.confidence === 'VERIFIED_WITH_EVIDENCE' ? 'Verified in Experience' : 'Skills Mention'}
+                          </span>
+                        </div>
+                        {item.snippet && (
+                          <p className="text-xs text-text-secondary italic border-l-2 border-brand/40 pl-2.5 py-0.5">
+                            "{item.snippet}"
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </Card>
+              )}
 
               {/* EXPERIENCE RELEVANCE */}
               <Card>

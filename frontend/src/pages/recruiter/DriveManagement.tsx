@@ -257,7 +257,14 @@ export default function DriveManagement() {
             >
               <div className="flex justify-between items-start mb-4">
                 <div className="flex-1 mr-4">
-                  <h3 className="text-lg font-bold line-clamp-1" style={{ color: 'var(--text-primary)' }}>{drive.title}</h3>
+                  <h3 className="text-lg font-bold line-clamp-1" style={{ color: 'var(--text-primary)' }}>
+                    {drive.title}
+                    {drive._count?.applications !== undefined && (
+                      <span className="ml-2 text-xs font-semibold bg-brand/10 text-brand px-2 py-0.5 rounded-full inline-flex items-center gap-1 relative -top-0.5">
+                        <Users size={12} /> {drive._count.applications} Applicants
+                      </span>
+                    )}
+                  </h3>
                   <div className="flex items-center gap-2 mt-1" style={{ color: 'var(--brand)' }}>
                     <Briefcase size={14} />
                     <span className="text-sm font-semibold">{drive.jobTitle}</span>

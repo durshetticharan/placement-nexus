@@ -7,3 +7,4 @@ httpx
 PyMuPDF
 scikit-learn
 numpy
+python-docx

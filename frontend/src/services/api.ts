@@ -53,10 +53,13 @@ api.interceptors.response.use(
 
         processQueue(null, newToken);
         return api(originalRequest);
-      } catch (err) {
+      } catch (err: any) {
         processQueue(err, null);
-        // Dispatch custom event to trigger logout in AuthContext/App
-        window.dispatchEvent(new Event('auth:unauthorized'));
+        // Only force logout when the refresh endpoint explicitly rejects the session (401).
+        // Avoid logging users out on 429 rate limits, 5xx errors, or transient network failures.
+        if (err?.response?.status === 401) {
+          window.dispatchEvent(new Event('auth:unauthorized'));
+        }
         return Promise.reject(err);
       } finally {
         isRefreshing = false;

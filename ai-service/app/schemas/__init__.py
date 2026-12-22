@@ -193,3 +193,36 @@ class ErrorResponse(BaseModel):
     error: str
     code: str
     detail: Optional[str] = None
+
+
+# ── OPTIO Requirement-Based Scoring Schemas ───────────────────────────────────
+
+class OptioScoreRequest(BaseModel):
+    resume_text: str = Field(..., max_length=60_000, description="Extracted resume text content")
+    job_description: str = Field(..., max_length=25_000, description="Job description text")
+    student_id: Optional[str] = Field(None, description="Optional student identifier")
+    weights_override: Optional[dict[str, int]] = Field(None, description="Optional custom weights")
+    filename: Optional[str] = Field("resume.pdf", description="Original file name if available")
+
+
+class OptioScoreResponse(BaseModel):
+    overallScore: int = Field(..., ge=0, le=100)
+    atsScore: int = Field(..., ge=0, le=100)
+    scoreBreakdown: dict[str, int]
+    componentScores: dict[str, int]
+    matchedRequirements: list[dict[str, Any]] = Field(default_factory=list)
+    missingRequired: list[dict[str, Any]] = Field(default_factory=list)
+    missingPreferred: list[dict[str, Any]] = Field(default_factory=list)
+    categoryBreakdown: list[dict[str, Any]] = Field(default_factory=list)
+    evidenceSnippets: list[dict[str, Any]] = Field(default_factory=list)
+    parseability: dict[str, Any] = Field(default_factory=dict)
+    isConclusive: bool = True
+    suggestions: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    methodology: str = "OPTIO Requirement-Based Verification & Contextual Evidence Matching"
+    version: str = "2.1.0"
+    isAiGenerated: bool = False
+
+    class Config:
+        populate_by_name = True

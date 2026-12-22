@@ -6,12 +6,20 @@ import multer from 'multer';
 const router = Router();
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB
+  limits: { fileSize: 10 * 1024 * 1024 }, // 10 MB
   fileFilter: (_req, file, cb) => {
-    if (file.mimetype === 'application/pdf' || file.originalname.toLowerCase().endsWith('.pdf')) {
+    const name = file.originalname.toLowerCase();
+    if (
+      file.mimetype === 'application/pdf' ||
+      file.mimetype === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+      file.mimetype === 'application/msword' ||
+      name.endsWith('.pdf') ||
+      name.endsWith('.docx') ||
+      name.endsWith('.doc')
+    ) {
       cb(null, true);
     } else {
-      cb(new Error('Only PDF files are allowed for resume upload.'));
+      cb(new Error('Only PDF and DOCX files are allowed for resume upload.'));
     }
   }
 });

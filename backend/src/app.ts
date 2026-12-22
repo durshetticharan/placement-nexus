@@ -89,14 +89,32 @@ const globalLimiter = rateLimit({
   message: { success: false, error: { code: 'RATE_LIMIT', message: 'Too many requests. Please try again later.' } },
 });
 
-// Tight limiter for authentication endpoints (brute-force protection)
+// Tight limiter for credential/email authentication endpoints (brute-force protection)
 export const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
   max: 20, // 20 attempts per IP per 15 min
   standardHeaders: 'draft-7',
   legacyHeaders: false,
-  skip: () => process.env.NODE_ENV === 'test',
+  skip: (req) => {
+    if (process.env.NODE_ENV === 'test') return true;
+    const normalizedPath = req.path.replace(/\/+$/, '');
+    return (
+      normalizedPath === '/refresh-token' ||
+      normalizedPath === '/me' ||
+      normalizedPath === '/logout'
+    );
+  },
   message: { success: false, error: { code: 'RATE_LIMIT', message: 'Too many authentication attempts. Try again in 15 minutes.' } },
+});
+
+// Separate limiter for silent token refreshes so normal multi-tab usage doesn't trigger login lockouts
+export const refreshLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 120,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  skip: () => process.env.NODE_ENV === 'test',
+  message: { success: false, error: { code: 'RATE_LIMIT', message: 'Too many token refresh requests. Please wait a moment.' } },
 });
 
 // Limiter for AI endpoints (expensive operations)
@@ -150,6 +168,7 @@ app.use(pinoHttp({
 
 // ─── Routes ──────────────────────────────────────────────────────────────────
 app.use('/api/v1/health', healthRoutes);
+app.use('/api/v1/auth/refresh-token', refreshLimiter);
 app.use('/api/v1/auth', authLimiter, authRoutes);
 app.use('/api/v1/recruiters', recruiterRoutes);
 app.use('/api/v1/companies', companyRoutes);

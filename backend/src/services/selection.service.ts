@@ -39,6 +39,10 @@ export async function recordSelection(
     throw new SelectionServiceError(409, 'CONFLICT', 'Selection decision already recorded for this application');
   }
 
+  if (['REJECTED', 'WITHDRAWN', 'SELECTED'].includes(application.status)) {
+    throw new SelectionServiceError(400, 'BAD_REQUEST', `Cannot record selection for application in ${application.status} status`);
+  }
+
   // Record selection
   const selection = await prisma.selection.create({
     data: {

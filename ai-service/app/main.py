@@ -40,6 +40,7 @@ def health_check():
         "status": "ok",
         "service": "Placement Nexus AI Service",
         "version": "17.0.0",
+        "scoringEngineVersion": "2.1.0",
         "provider": provider,
         "geminiKeySet": bool(os.environ.get("AI_GEMINI_API_KEY")),
         "internalKeySet": bool(os.environ.get("AI_INTERNAL_KEY")),

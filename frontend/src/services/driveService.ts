@@ -36,6 +36,7 @@ export interface PlacementDrive {
   status: 'DRAFT' | 'PENDING_APPROVAL' | 'PUBLISHED' | 'CLOSED' | 'CANCELLED' | 'COMPLETED';
   company: any;
   requirements?: DriveRequirement;
+  _count?: { applications: number };
 }
 
 export const recruiterDriveApi = {

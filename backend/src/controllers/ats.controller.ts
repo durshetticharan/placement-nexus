@@ -15,9 +15,11 @@
 
 import { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
+import { PrismaClient } from '@prisma/client';
 import * as atsService from '../services/ats.service';
 import { extractTextFromPdf } from '../utils/pdfExtractor';
 
+const prisma = new PrismaClient();
 const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:8000';
 const AI_INTERNAL_KEY = process.env.AI_INTERNAL_KEY || '';
 
@@ -55,26 +57,41 @@ export const analyzeResume = async (
 
     let resumeText = (rawResumeText || resume_text || '').trim();
 
-    // ── 2. PDF Text Extraction (if file uploaded) ────────────────────────
+    // ── 2. PDF / DOCX Text Extraction (if file uploaded) ─────────────────
     if (req.file && req.file.buffer) {
-      // 2a. Primary: In-process direct PDF extraction (fast, deterministic, independent of AI service)
-      try {
-        const extraction = await extractTextFromPdf(req.file.buffer);
-        if (extraction.success && extraction.text.trim().length >= 10) {
-          resumeText = extraction.text;
+      const isDocx =
+        req.file.originalname?.toLowerCase().endsWith('.docx') ||
+        req.file.originalname?.toLowerCase().endsWith('.doc') ||
+        req.file.mimetype ===
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+      if (!isDocx) {
+        // 2a. Primary: In-process direct PDF extraction
+        try {
+          const extraction = await extractTextFromPdf(req.file.buffer);
+          if (extraction.success && extraction.text.trim().length >= 10) {
+            resumeText = extraction.text;
+          }
+        } catch (inProcessErr) {
+          console.warn('In-process PDF extraction notice:', inProcessErr);
         }
-      } catch (inProcessErr) {
-        console.warn('In-process PDF extraction notice:', inProcessErr);
       }
 
-      // 2b. Secondary fallback: Attempt AI service /ai/resume/extract-text if in-process didn't produce text
+      // 2b. Secondary / DOCX: Call AI service /ai/resume/extract-text
       if (!resumeText || resumeText.length < 10) {
         try {
           const form = new FormData();
+          const mimeType = isDocx
+            ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+            : 'application/pdf';
           const fileBlob = new Blob([new Uint8Array(req.file.buffer)], {
-            type: 'application/pdf',
+            type: mimeType,
           });
-          form.append('file', fileBlob, req.file.originalname || 'resume.pdf');
+          form.append(
+            'file',
+            fileBlob,
+            req.file.originalname || (isDocx ? 'resume.docx' : 'resume.pdf'),
+          );
 
           const extractRes = await fetch(`${AI_SERVICE_URL}/ai/resume/extract-text`, {
             method: 'POST',
@@ -96,7 +113,9 @@ export const analyzeResume = async (
     }
 
     if (!resumeText || resumeText.trim().length === 0) {
-      const err: any = new Error('Unable to extract readable text from this PDF. Please ensure your PDF contains selectable text (not scanned images).');
+      const err: any = new Error(
+        'Unable to extract readable text from this document. Please ensure your PDF or DOCX contains selectable text (not scanned images).',
+      );
       err.statusCode = 400;
       err.code = 'VALIDATION_ERROR';
       throw err;
@@ -139,7 +158,49 @@ export const analyzeResume = async (
     inFlightRequests.delete(cacheKey);
     atsCache.set(cacheKey, data);
 
-    // ── 5. Response ──────────────────────────────────────────────────────
+    // ── 5. PostgreSQL Persistence (Prisma) ──────────────────────────────
+    try {
+      const student = await prisma.student.findUnique({
+        where: { userId },
+        include: { resumes: true },
+      });
+      if (student) {
+        let resumeRecord = student.resumes?.[0];
+        if (!resumeRecord) {
+          resumeRecord = await prisma.resume.create({
+            data: {
+              studentId: student.id,
+              fileName: req.file?.originalname || 'uploaded_resume.pdf',
+              fileUrl: 'memory://buffer',
+              fileSizeBytes: req.file?.buffer?.length || resumeText.length,
+              isPrimary: true,
+            },
+          });
+        }
+        await prisma.resumeAnalysis.create({
+          data: {
+            resumeId: resumeRecord.id,
+            studentId: student.id,
+            status: 'COMPLETED',
+            atsScore: data.atsScore,
+            extractedSkills: data.extractedSkills || [],
+            missingSections: data.missingSections || [],
+            keywordAnalysis: {
+              matchedKeywords: data.matchedKeywords || [],
+              jdKeywords: data.jdKeywords || [],
+              categoryBreakdown: (data.categoryBreakdown as any) || [],
+            } as any,
+            suggestions: data.improvements ? ({ list: data.improvements } as any) : undefined,
+            isAiGenerated: false,
+            completedAt: new Date(),
+          },
+        });
+      }
+    } catch (dbErr) {
+      console.warn('Notice: ATS analysis history DB persistence catch:', dbErr);
+    }
+
+    // ── 6. Response ──────────────────────────────────────────────────────
     res.status(200).json({ success: true, data });
   } catch (error) {
     next(error);

@@ -38,6 +38,19 @@ export async function scheduleInterview(
     throw new InterviewServiceError(403, 'FORBIDDEN', 'You do not have access to schedule interviews for this drive');
   }
 
+  if (['REJECTED', 'WITHDRAWN', 'SELECTED'].includes(application.status)) {
+    throw new InterviewServiceError(400, 'BAD_REQUEST', `Cannot schedule interview for application in ${application.status} status`);
+  }
+
+  if (data.roundNumber === undefined || data.roundNumber < 1) {
+    throw new InterviewServiceError(400, 'BAD_REQUEST', 'Invalid round number');
+  }
+
+  const scheduledDate = new Date(data.scheduledAt);
+  if (isNaN(scheduledDate.getTime())) {
+    throw new InterviewServiceError(400, 'BAD_REQUEST', 'Invalid scheduled date');
+  }
+
   // Create the interview
   const interview = await prisma.interview.create({
     data: {
@@ -45,7 +58,7 @@ export async function scheduleInterview(
       interviewerId: recruiter.id,
       roundNumber: data.roundNumber,
       type: data.type,
-      scheduledAt: new Date(data.scheduledAt),
+      scheduledAt: scheduledDate,
       meetingLink: data.meetingLink,
       location: data.location,
       outcome: 'PENDING'

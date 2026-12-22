@@ -18,6 +18,8 @@ from app.schemas import (
     ResumeAnalysisResponse,
     ResumeMatchRequest,
     ResumeMatchResponse,
+    OptioScoreRequest,
+    OptioScoreResponse,
     CareerGuidanceRequest,
     CareerGuidanceResponse,
     InterviewQuestionsRequest,
@@ -35,6 +37,8 @@ from app.services.ai_service import (
     drive_preparation_advice,
 )
 from app.services.resume_matcher import match_resume_to_jd
+from app.scoring.engine import score_resume
+from app.scoring.parser import parse_and_validate_document
 from app.utils.pdf import extract_text_from_pdf, truncate_text
 
 router = APIRouter(prefix="/ai", tags=["AI"])
@@ -53,7 +57,55 @@ def verify_internal_key(x_internal_key: str = Header(...)):
         raise HTTPException(status_code=403, detail="Invalid internal service key.")
 
 
-# ── Resume Analysis & Matching (Resume-Matcher Integrated) ─────────────────────
+# ── OPTIO Requirement-Based Scoring Engine ─────────────────────────────────────
+
+@router.post("/ats/score", response_model=OptioScoreResponse)
+async def ats_score(
+    payload: OptioScoreRequest,
+    _=Depends(verify_internal_key),
+):
+    """
+    OPTIO ATS Requirement-Based Verification & Scoring Engine (Version 2.1.0).
+    - Structured JD requirement deconstruction (mandatory vs preferred)
+    - Normalization via versioned skill taxonomy & technical aliases
+    - Context-aware experience and project evidence matching with verified snippets
+    - 6-Pillar Configurable Scoring (30% Req / 25% Sem / 20% Exp / 10% Edu / 10% Kw / 5% Parse)
+    - Ethical suggestions (no skill fabrication)
+    """
+    if len(payload.resume_text.strip()) < 25:
+        raise HTTPException(status_code=400, detail="Resume text too short to score.")
+    if len(payload.job_description.strip()) < 15:
+        raise HTTPException(status_code=400, detail="Job description too short to score.")
+
+    try:
+        score_res = score_resume(
+            resume_text=payload.resume_text,
+            job_description=payload.job_description,
+            weights_override=payload.weights_override,
+        )
+        return OptioScoreResponse(
+            overallScore=score_res.overall_score,
+            atsScore=score_res.overall_score,
+            scoreBreakdown=score_res.score_breakdown,
+            componentScores=score_res.component_scores,
+            matchedRequirements=score_res.matched_requirements,
+            missingRequired=score_res.missing_required,
+            missingPreferred=score_res.missing_preferred,
+            categoryBreakdown=score_res.category_breakdown,
+            evidenceSnippets=score_res.evidence_snippets,
+            parseability=score_res.parseability,
+            isConclusive=score_res.is_conclusive,
+            suggestions=score_res.suggestions,
+            warnings=score_res.warnings,
+            metadata=score_res.metadata,
+            methodology="OPTIO Requirement-Based Verification & Contextual Evidence Matching",
+            version="2.1.0",
+            isAiGenerated=False,
+        )
+    except Exception as exc:
+        logger.error(f"Error in ats_score: {exc}")
+        raise HTTPException(status_code=500, detail=f"ATS scoring failed: {exc}")
+
 
 @router.post("/resume/match", response_model=ResumeMatchResponse)
 async def resume_match(
@@ -61,35 +113,39 @@ async def resume_match(
     _=Depends(verify_internal_key),
 ):
     """
-    Perform deep Resume-to-JD vector matching & gap analysis using Resume-Matcher algorithm:
-    - TF-IDF & N-Gram keyphrase extraction
-    - Vector cosine similarity
-    - Experience & Project relevancy scores
-    - Categorized skill breakdown & missing high-impact keywords
-    - Actionable resume optimization advice
+    Perform deep Resume-to-JD vector matching & gap analysis.
+    Powered by the OPTIO Requirement-Based Verification & Semantic Engine.
     """
-    if len(payload.resume_text.strip()) < 30:
+    if len(payload.resume_text.strip()) < 25:
         raise HTTPException(status_code=400, detail="Resume text too short to match.")
-    if len(payload.job_description.strip()) < 20:
+    if len(payload.job_description.strip()) < 15:
         raise HTTPException(status_code=400, detail="Job description too short to match.")
 
     try:
-        match_result = match_resume_to_jd(payload.resume_text, payload.job_description)
+        score_res = score_resume(
+            resume_text=payload.resume_text,
+            job_description=payload.job_description,
+        )
+        
+        matched_kw = [m["requirement"] for m in score_res.matched_requirements]
+        missing_kw = [m["name"] for m in score_res.missing_required]
+        missing_details = score_res.missing_required + score_res.missing_preferred
+
         return ResumeMatchResponse(
-            matchPercentage=match_result["matchPercentage"],
-            vectorSimilarity=match_result["vectorSimilarity"],
-            keywordMatchScore=match_result["keywordMatchScore"],
-            experienceRelevanceScore=match_result["experienceRelevanceScore"],
-            projectRelevanceScore=match_result["projectRelevanceScore"],
-            matchedKeywordsCount=match_result["matchedKeywordsCount"],
-            totalJdKeywordsCount=match_result["totalJdKeywordsCount"],
-            matchedKeywords=match_result["matchedKeywords"],
-            missingKeywords=match_result["missingKeywords"],
-            missingKeywordsDetails=match_result["missingKeywordsDetails"],
-            categoryBreakdown=match_result["categoryBreakdown"],
-            suggestions=match_result["suggestions"],
-            methodology=match_result["methodology"],
-            isAiGenerated=True,
+            matchPercentage=score_res.overall_score,
+            vectorSimilarity=score_res.component_scores.get("semanticRelevance", 0),
+            keywordMatchScore=score_res.component_scores.get("keywordCoverage", 0),
+            experienceRelevanceScore=score_res.component_scores.get("experienceEvidence", 0),
+            projectRelevanceScore=score_res.component_scores.get("experienceEvidence", 0),
+            matchedKeywordsCount=len(matched_kw),
+            totalJdKeywordsCount=len(matched_kw) + len(missing_kw),
+            matchedKeywords=matched_kw,
+            missingKeywords=missing_kw,
+            missingKeywordsDetails=missing_details,
+            categoryBreakdown=score_res.category_breakdown,
+            suggestions=score_res.suggestions,
+            methodology="OPTIO Requirement-Based Verification & Contextual Evidence Matching",
+            isAiGenerated=False,
         )
     except Exception as exc:
         logger.error(f"Error in resume_match: {exc}")
@@ -145,7 +201,7 @@ async def resume_analyze(
         raise HTTPException(status_code=503, detail="AI service temporarily unavailable. Please try again.")
 
 
-# ── Resume PDF Upload (convenience endpoint) ───────────────────────────────────
+# ── Resume PDF / DOCX Upload (extraction endpoint) ───────────────────────────
 
 @router.post("/resume/extract-text")
 async def resume_extract_text(
@@ -153,22 +209,28 @@ async def resume_extract_text(
     _=Depends(verify_internal_key),
 ):
     """
-    Accept a PDF file and return its extracted plain text.
-    Does NOT call any AI model. Extremely fast and deterministic.
+    Accept a PDF or DOCX file and return its extracted plain text.
+    Validates parseability, section headers, and returns warnings for scanned documents.
     """
-    if file.content_type not in ("application/pdf",):
-        raise HTTPException(status_code=400, detail="Only PDF files are supported.")
+    filename = file.filename or "resume.pdf"
     content = await file.read()
-    if len(content) > 5 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="PDF exceeds 5 MB limit.")
+    if len(content) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Document exceeds 10 MB limit.")
 
-    text, status = extract_text_from_pdf(content)
-    if status == "image_only":
-        raise HTTPException(status_code=400, detail="Unable to extract readable text from this PDF. Please upload a text-based resume PDF.")
-    if status in ("empty", "error"):
-        raise HTTPException(status_code=400, detail="Unable to extract readable text from this PDF.")
+    parse_result = parse_and_validate_document(content, filename=filename)
 
-    return JSONResponse(status_code=200, content={"text": text})
+    if not parse_result.is_reliable and parse_result.parseability_score < 20:
+        warning_msg = parse_result.warnings[0] if parse_result.warnings else "Unable to extract readable text."
+        raise HTTPException(status_code=400, detail=warning_msg)
+
+    return JSONResponse(status_code=200, content={
+        "text": parse_result.clean_text,
+        "parseabilityScore": parse_result.parseability_score,
+        "isReliable": parse_result.is_reliable,
+        "detectedSections": parse_result.detected_sections,
+        "warnings": parse_result.warnings,
+        "fileType": parse_result.file_type
+    })
 
 
 @router.post("/resume/analyze-pdf")

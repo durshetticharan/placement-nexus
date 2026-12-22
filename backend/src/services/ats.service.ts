@@ -214,6 +214,10 @@ export interface AtsAnalysisResult extends AtsMatchDetails {
   improvements?: string[];
   missingSections?: string[];
   confidence?: string;
+  warning?: string;
+  isConclusive?: boolean;
+  evidenceSnippets?: Array<{ skill: string; category: string; snippet?: string; confidence: string }>;
+  metadata?: Record<string, any>;
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -376,16 +380,87 @@ function extractResumeEducation(resumeText: string): EducationEntry[] {
   return entries;
 }
 
-// ── Deterministic Extraction ─────────────────────────────────────────────────
-
 /**
- * Parse a JD and resume deterministically — no LLM call.
+ * Extract individual skill names from a JD requirement line.
  *
- * FIX 2: Reads both bulleted AND plain-text lines under section headers.
- * FIX 3: Does NOT inject commonTechSkills into JD requirements.
- * FIX 4: Parses experience/education requirements from JD and resume.
- * FIX 5: Per-section technology lists, not global skill dump.
+ * A line like "Strong proficiency in C++ or Java" should yield ["C++", "Java"].
+ * A line like "SQL" should yield ["SQL"].
+ * If no known skills are found, returns the line only if it's short enough
+ * to be a skill name itself.
+ *
+ * FIX 6: This prevents full sentences from becoming "required skills" that
+ * can never match against extracted single-skill tokens.
  */
+function extractSkillsFromJdLine(line: string): string[] {
+  const found: string[] = [];
+  const lower = ' ' + line.toLowerCase() + ' ';
+
+  // 1. Check canonical skills from COMMON_TECH_SKILLS
+  for (const skill of COMMON_TECH_SKILLS) {
+    if (skill.length < 2) continue;
+    let searchRegexStr = `\\b${escapeRegExp(skill)}\\b`;
+    // Handle dotted names like React.js, Node.js
+    if (skill.toLowerCase() === 'react.js' || skill.toLowerCase() === 'react') {
+      searchRegexStr = `\\breact(?:\\.js)?\\b`;
+    } else if (skill.toLowerCase() === 'node.js') {
+      searchRegexStr = `\\bnode(?:\\.js)?\\b`;
+    }
+    const regex = new RegExp(searchRegexStr, 'i');
+    if (regex.test(line)) {
+      found.push(skill);
+    }
+  }
+
+  // 2. Check aliases that map to known canonical names
+  for (const [alias, canonical] of Object.entries(SKILL_ALIAS_MAP)) {
+    if (alias.length < 2) continue;
+    const regex = new RegExp(`\\b${escapeRegExp(alias)}\\b`, 'i');
+    if (regex.test(line) && !found.includes(canonical)) {
+      found.push(canonical);
+    }
+  }
+
+  // 3. Check additional multi-word concepts common in JDs
+  const additionalPatterns: Array<{ pattern: RegExp; skill: string }> = [
+    { pattern: /\b(?:data structures?)\b/i, skill: 'Data Structures' },
+    { pattern: /\balgorithms?\b/i, skill: 'Algorithms' },
+    { pattern: /\b(?:oop|object[- ]oriented)\b/i, skill: 'OOP' },
+    { pattern: /\bdesign patterns?\b/i, skill: 'Design Patterns' },
+    { pattern: /\b(?:dbms|database management)\b/i, skill: 'DBMS' },
+    { pattern: /\b(?:rest(?:ful)?\s*apis?|web\s*services?)\b/i, skill: 'REST API' },
+    { pattern: /\b(?:version control|git(?:hub)?)\b/i, skill: 'Git' },
+    { pattern: /\b(?:ci\/?cd)\b/i, skill: 'CI/CD' },
+    { pattern: /\bagile\b/i, skill: 'Agile' },
+    { pattern: /\bscrum\b/i, skill: 'Scrum' },
+    { pattern: /\b(?:unit test|testing)\b/i, skill: 'Testing' },
+    { pattern: /\b(?:containeriz|docker)\b/i, skill: 'Docker' },
+    { pattern: /\b(?:cloud|aws|azure|gcp)\b/i, skill: 'Cloud' },
+    { pattern: /\b(?:sql|relational database|rdbms)\b/i, skill: 'SQL' },
+    { pattern: /\b(?:nosql|non-relational)\b/i, skill: 'NoSQL' },
+    { pattern: /\b(?:c\+\+|cpp)\b/i, skill: 'C++' },
+  ];
+
+  for (const { pattern, skill } of additionalPatterns) {
+    if (pattern.test(line) && !found.includes(skill)) {
+      // Avoid adding a generic concept if a more specific one is already there
+      // e.g. don't add 'Cloud' if 'AWS' is already present
+      if (skill === 'Cloud' && (found.includes('AWS') || found.includes('Azure') || found.includes('GCP'))) continue;
+      if (skill === 'SQL' && (found.includes('MySQL') || found.includes('PostgreSQL'))) continue;
+      found.push(skill);
+    }
+  }
+
+  // 4. Deduplicate (normalize all found skills)
+  const normalized = Array.from(new Set(found.map(s => normalizeSkill(s))));
+
+  // 5. If no skills found, and the line is short & looks like a skill name, use the raw line
+  if (normalized.length === 0 && line.length < 30 && line.split(/\s+/).length <= 4) {
+    return [line];
+  }
+
+  return normalized;
+}
+
 export function deterministicExtract(
   resumeText: string,
   jdText: string,
@@ -473,12 +548,27 @@ export function deterministicExtract(
     // FIX 2: Accept both bulleted lines AND plain skill-like lines
     const isAcceptable = isBulleted || isSkillLikeLine(cleanLine);
 
-    if (currentSection === 'required' && isAcceptable && cleanLine.length < 50) {
-      jdRequiredSkills.push(cleanLine);
-      jdKeywords.push(cleanLine);
-    } else if (currentSection === 'preferred' && isAcceptable && cleanLine.length < 50) {
-      jdPreferredSkills.push(cleanLine);
-      jdKeywords.push(cleanLine);
+    if (currentSection === 'required' && isAcceptable) {
+      // FIX 6: Decompose full sentences into individual skills
+      const skills = extractSkillsFromJdLine(cleanLine);
+      if (skills.length > 0) {
+        jdRequiredSkills.push(...skills);
+        jdKeywords.push(...skills);
+      }
+      // Also check if this line contains education info (e.g. "B.Tech in CS")
+      if (/\b(b\.?tech|b\.?e|b\.?s|bachelor|master|m\.?tech|degree|diploma|phd)\b/i.test(cleanLine)) {
+        jdEducationRequirements.push(cleanLine);
+      }
+      // Also check if this line contains experience years info
+      if (/\d+\s*\+?\s*(?:years?|yrs?)/i.test(cleanLine)) {
+        jdExperienceRequirements.push(cleanLine);
+      }
+    } else if (currentSection === 'preferred' && isAcceptable) {
+      const skills = extractSkillsFromJdLine(cleanLine);
+      if (skills.length > 0) {
+        jdPreferredSkills.push(...skills);
+        jdKeywords.push(...skills);
+      }
     } else if (currentSection === 'experience') {
       // FIX 4: Capture experience requirement lines
       jdExperienceRequirements.push(cleanLine);
@@ -490,6 +580,7 @@ export function deterministicExtract(
 
   // FIX 3: REMOVED — commonTechSkills are NOT injected into JD requirements.
   // They are only used below for resume skill detection.
+
 
   // ── Extract skills from resume ─────────────────────────────────────────
   // Search the resume for any skills mentioned in the JD + common tech skills.
@@ -509,7 +600,19 @@ export function deterministicExtract(
     }
 
     const regex = new RegExp(searchRegexStr, 'i');
-    if (regex.test(resumeText)) {
+    let matched = regex.test(resumeText);
+    if (!matched) {
+      const norm = normalizeSkill(skill);
+      for (const [alias, canonical] of Object.entries(SKILL_ALIAS_MAP)) {
+        if (canonical.toLowerCase() === norm.toLowerCase() || alias.toLowerCase() === norm.toLowerCase()) {
+          if (new RegExp(`\\b${escapeRegExp(alias)}\\b`, 'i').test(resumeText)) {
+            matched = true;
+            break;
+          }
+        }
+      }
+    }
+    if (matched) {
       extractedSkills.push(skill);
       resumeKeywords.push(skill);
     }
@@ -619,6 +722,16 @@ function findSkillsInText(text: string, skills: string[]): string[] {
     const regex = new RegExp(`\\b${escapeRegExp(skill)}\\b`, 'i');
     if (regex.test(text)) {
       found.push(skill);
+      continue;
+    }
+    const norm = normalizeSkill(skill);
+    for (const [alias, canonical] of Object.entries(SKILL_ALIAS_MAP)) {
+      if (canonical.toLowerCase() === norm.toLowerCase() || alias.toLowerCase() === norm.toLowerCase()) {
+        if (new RegExp(`\\b${escapeRegExp(alias)}\\b`, 'i').test(text)) {
+          found.push(skill);
+          break;
+        }
+      }
     }
   }
   return found;
@@ -956,6 +1069,102 @@ async function tryAiExtraction(
   }
 }
 
+/**
+ * Call the dedicated OPTIO Requirement-Based Verification & Scoring Engine on the Python service.
+ * Fast, accurate, context-aware, normalized.
+ */
+async function tryOptioScoringEngine(
+  resumeText: string,
+  jobDescription: string,
+  userId: string,
+): Promise<AtsAnalysisResult | null> {
+  try {
+    const payload = {
+      resume_text: resumeText,
+      job_description: jobDescription,
+      student_id: userId,
+    };
+    const res = await fetch(`${AI_SERVICE_URL}/ai/ats/score`, {
+      method: 'POST',
+      headers: {
+        'X-Internal-Key': AI_INTERNAL_KEY,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15000),
+    });
+
+    if (res.ok) {
+      const data: any = await res.json();
+      const comp = data.componentScores || {};
+      const brk = data.scoreBreakdown || {};
+
+      const matchedReq: string[] = (data.matchedRequirements || []).map((m: any) => m.requirement);
+      const missingReq: string[] = (data.missingRequired || []).map((m: any) => m.name);
+      const missingPref: string[] = (data.missingPreferred || []).map((m: any) => m.name);
+
+      return {
+        atsScore: data.overallScore ?? data.atsScore ?? 0,
+        scoreBreakdown: {
+          requiredScore: brk.requiredSkills ?? Math.round((comp.requiredSkills || 0) * 0.40),
+          preferredScore: brk.preferredSkills ?? Math.round((comp.preferredSkills || 0) * 0.15),
+          experienceScore: brk.experienceEvidence ?? Math.round((comp.experienceEvidence || 0) * 0.15),
+          projectScore: brk.projectEvidence ?? Math.round((comp.projectEvidence || 0) * 0.10),
+          educationScore: brk.educationAlignment ?? Math.round((comp.educationAlignment || 0) * 0.10),
+          keywordScore: brk.keywordCoverage ?? Math.round((comp.keywordCoverage || 0) * 0.05),
+          structureScore: brk.resumeParseability ?? Math.round((comp.resumeParseability || 0) * 0.05),
+        },
+        extractedSkills: matchedReq,
+        jdRequiredSkills: matchedReq.concat(missingReq),
+        jdPreferredSkills: missingPref,
+        matchedRequiredSkills: matchedReq,
+        missingRequiredSkills: missingReq,
+        matchedPreferredSkills: [],
+        missingPreferredSkills: missingPref,
+        jdKeywords: matchedReq.concat(missingReq).concat(missingPref),
+        matchedKeywords: matchedReq,
+        resumeKeywords: matchedReq,
+        experienceRelevance: (comp.experienceEvidence || 0) / 100,
+        projectRelevance: (comp.experienceEvidence || 0) / 100,
+        educationMatch: (comp.educationAlignment || 0) / 100,
+        resumeAtsStructure: (comp.resumeParseability || 0) / 100,
+        resumeExperience: (data.evidenceSnippets || []).slice(0, 5).map((e: any) => ({
+          title: `${e.skill} (${e.confidence === 'VERIFIED_WITH_EVIDENCE' ? 'Verified in Experience' : 'Skills Mention'})`,
+          description: e.snippet || '',
+          technologies: [e.skill],
+        })),
+        resumeProjects: (data.evidenceSnippets || []).slice(5, 10).map((e: any) => ({
+          title: `${e.skill} (Project)`,
+          description: e.snippet || '',
+          technologies: [e.skill],
+        })),
+        resumeEducation: [{ degree: 'Detected Qualification', field: data.metadata?.educationStatus || 'Technical Background' }],
+        resumeSections: data.parseability?.detectedSections || ['Contact', 'Skills', 'Experience', 'Education'],
+        jdExperienceRequirements: data.metadata?.requiredExperienceYears ? [`${data.metadata.requiredExperienceYears}+ years experience`] : [],
+        jdEducationRequirements: [],
+        vectorSimilarity: comp.semanticRelevance ?? 0,
+        keywordMatchScore: comp.keywordCoverage ?? 0,
+        categoryBreakdown: data.categoryBreakdown || [],
+        missingKeywordsDetails: (data.missingRequired || []).concat(data.missingPreferred || []),
+        strengths: (data.matchedRequirements || []).slice(0, 4).map((m: any) => `Verified strong alignment with ${m.requirement}`),
+        improvements: data.suggestions || [],
+        missingSections: data.warnings || [],
+        confidence: data.isConclusive ? 'HIGH (OPTIO Requirement-Verified Engine)' : 'LOW (Parsing Warning)',
+        isAiGenerated: false,
+        ai: { used: true, available: true },
+        warning: (data.warnings && data.warnings.length > 0) ? data.warnings[0] : undefined,
+        isConclusive: data.isConclusive,
+        evidenceSnippets: data.evidenceSnippets,
+        metadata: data.metadata,
+      };
+    }
+    return null;
+  } catch (err) {
+    console.warn('OPTIO scoring engine call notice (falling back to deterministic):', err);
+    return null;
+  }
+}
+
 // ── Orchestrator ─────────────────────────────────────────────────────────────
 
 /**
@@ -968,6 +1177,14 @@ export async function analyzeResume(
   mode: string,
   _version: string,
 ): Promise<AtsAnalysisResult> {
+  // If mode allows it (optio, hybrid, or ai), try the OPTIO requirement engine first
+  if (mode !== 'deterministic') {
+    const optioResult = await tryOptioScoringEngine(resumeText, jobDescription, userId);
+    if (optioResult) {
+      return optioResult;
+    }
+  }
+
   let extraction: AtsExtractionResult;
   let aiUsed = false;
   let aiAvailable = false;

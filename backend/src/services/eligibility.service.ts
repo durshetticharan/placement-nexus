@@ -70,67 +70,56 @@ export class EligibilityService {
     } else {
       const { cgpa, branch, degree, graduationYear, backlogs } = student.academics;
 
-      if (req.minCgpa && Number(cgpa) < Number(req.minCgpa)) {
-        reasons.push({
-          rule: 'MIN_CGPA',
-          expected: Number(req.minCgpa),
-          actual: Number(cgpa),
-          message: `Minimum CGPA requirement is ${req.minCgpa}.`
-        });
+      if (req.minCgpa) {
+        if (cgpa === null || cgpa === undefined) {
+          reasons.push({ rule: 'MIN_CGPA', expected: Number(req.minCgpa), actual: 'Missing', message: 'CGPA is missing from your profile.' });
+        } else if (Number(cgpa) < Number(req.minCgpa)) {
+          reasons.push({ rule: 'MIN_CGPA', expected: Number(req.minCgpa), actual: Number(cgpa), message: `Minimum CGPA requirement is ${req.minCgpa}.` });
+        }
       }
 
-      if (req.maxCgpa && Number(cgpa) > Number(req.maxCgpa)) {
-        reasons.push({
-          rule: 'MAX_CGPA',
-          expected: Number(req.maxCgpa),
-          actual: Number(cgpa),
-          message: `Maximum CGPA requirement is ${req.maxCgpa}.`
-        });
+      if (req.maxCgpa) {
+        if (cgpa !== null && cgpa !== undefined && Number(cgpa) > Number(req.maxCgpa)) {
+          reasons.push({ rule: 'MAX_CGPA', expected: Number(req.maxCgpa), actual: Number(cgpa), message: `Maximum CGPA requirement is ${req.maxCgpa}.` });
+        }
       }
 
-      if (req.allowedBranches && req.allowedBranches.length > 0 && !req.allowedBranches.includes(branch)) {
-        reasons.push({
-          rule: 'ALLOWED_BRANCHES',
-          expected: req.allowedBranches.join(', '),
-          actual: branch,
-          message: `Branch ${branch} is not eligible for this drive.`
-        });
+      if (req.allowedBranches && req.allowedBranches.length > 0) {
+        if (!branch) {
+          reasons.push({ rule: 'ALLOWED_BRANCHES', expected: req.allowedBranches.join(', '), actual: 'Missing', message: 'Branch information is missing from your profile.' });
+        } else if (!req.allowedBranches.includes(branch)) {
+          reasons.push({ rule: 'ALLOWED_BRANCHES', expected: req.allowedBranches.join(', '), actual: branch, message: `Branch ${branch} is not eligible for this drive.` });
+        }
       }
 
-      if (req.allowedDegrees && req.allowedDegrees.length > 0 && !req.allowedDegrees.includes(degree)) {
-        reasons.push({
-          rule: 'ALLOWED_DEGREES',
-          expected: req.allowedDegrees.join(', '),
-          actual: degree,
-          message: `Degree ${degree} is not eligible for this drive.`
-        });
+      if (req.allowedDegrees && req.allowedDegrees.length > 0) {
+        if (!degree) {
+          reasons.push({ rule: 'ALLOWED_DEGREES', expected: req.allowedDegrees.join(', '), actual: 'Missing', message: 'Degree information is missing from your profile.' });
+        } else if (!req.allowedDegrees.includes(degree)) {
+          reasons.push({ rule: 'ALLOWED_DEGREES', expected: req.allowedDegrees.join(', '), actual: degree, message: `Degree ${degree} is not eligible for this drive.` });
+        }
       }
 
-      if (req.minGraduationYear && graduationYear < req.minGraduationYear) {
-        reasons.push({
-          rule: 'MIN_GRADUATION_YEAR',
-          expected: req.minGraduationYear,
-          actual: graduationYear,
-          message: `Minimum graduation year requirement is ${req.minGraduationYear}.`
-        });
+      if (req.minGraduationYear) {
+        if (!graduationYear) {
+          reasons.push({ rule: 'MIN_GRADUATION_YEAR', expected: req.minGraduationYear, actual: 'Missing', message: 'Graduation year is missing from your profile.' });
+        } else if (graduationYear < req.minGraduationYear) {
+          reasons.push({ rule: 'MIN_GRADUATION_YEAR', expected: req.minGraduationYear, actual: graduationYear, message: `Minimum graduation year requirement is ${req.minGraduationYear}.` });
+        }
       }
 
-      if (req.maxGraduationYear && graduationYear > req.maxGraduationYear) {
-        reasons.push({
-          rule: 'MAX_GRADUATION_YEAR',
-          expected: req.maxGraduationYear,
-          actual: graduationYear,
-          message: `Maximum graduation year requirement is ${req.maxGraduationYear}.`
-        });
+      if (req.maxGraduationYear) {
+        if (graduationYear && graduationYear > req.maxGraduationYear) {
+          reasons.push({ rule: 'MAX_GRADUATION_YEAR', expected: req.maxGraduationYear, actual: graduationYear, message: `Maximum graduation year requirement is ${req.maxGraduationYear}.` });
+        }
       }
 
-      if (req.maxActiveBacklogs !== null && req.maxActiveBacklogs !== undefined && backlogs > req.maxActiveBacklogs) {
-        reasons.push({
-          rule: 'MAX_ACTIVE_BACKLOGS',
-          expected: req.maxActiveBacklogs,
-          actual: backlogs,
-          message: `Maximum allowed active backlogs is ${req.maxActiveBacklogs}.`
-        });
+      if (req.maxActiveBacklogs !== null && req.maxActiveBacklogs !== undefined) {
+        if (backlogs === null || backlogs === undefined) {
+          reasons.push({ rule: 'MAX_ACTIVE_BACKLOGS', expected: req.maxActiveBacklogs, actual: 'Missing', message: 'Backlog information is missing from your profile.' });
+        } else if (backlogs > req.maxActiveBacklogs) {
+          reasons.push({ rule: 'MAX_ACTIVE_BACKLOGS', expected: req.maxActiveBacklogs, actual: backlogs, message: `Maximum allowed active backlogs is ${req.maxActiveBacklogs}.` });
+        }
       }
     }
 

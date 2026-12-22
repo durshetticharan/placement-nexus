@@ -42,28 +42,40 @@ export async function createDrive(userId: string, data: any) {
     throw new DriveServiceError(403, 'FORBIDDEN', 'You do not have access to create drives for this company');
   }
 
-  const driveData = {
-    title: data.title,
-    jobTitle: data.jobTitle,
-    description: data.description,
-    employmentType: data.employmentType,
-    jobType: data.jobType,
-    location: data.location,
-    workMode: data.workMode,
-    salaryMin: data.salaryMin ?? null,
-    salaryMax: data.salaryMax ?? null,
-    salaryCurrency: data.salaryCurrency || 'INR',
-    salaryPeriod: data.salaryPeriod || 'YEARLY',
-    openingCount: data.openingCount ?? null,
-    graduationYear: data.graduationYear ?? null,
-    applicationStartAt: new Date(data.applicationStartAt),
-    applicationEndAt: new Date(data.applicationEndAt),
-    driveDate: data.driveDate ? new Date(data.driveDate) : null,
-    selectionProcess: data.selectionProcess || null,
-    companyId: companyId,
-    createdByRecruiterId: recruiter.id,
-    status: DriveStatus.DRAFT,
-  };
+    const start = new Date(data.applicationStartAt);
+    const end = new Date(data.applicationEndAt);
+    if (isNaN(start.getTime()) || isNaN(end.getTime()) || start >= end) {
+      throw new DriveServiceError(400, 'BAD_REQUEST', 'Invalid application dates');
+    }
+    
+    if (data.salaryMin !== undefined && data.salaryMax !== undefined && data.salaryMin !== null && data.salaryMax !== null) {
+      if (Number(data.salaryMin) > Number(data.salaryMax)) {
+        throw new DriveServiceError(400, 'BAD_REQUEST', 'Minimum salary cannot be greater than maximum salary');
+      }
+    }
+
+    const driveData = {
+      title: data.title,
+      jobTitle: data.jobTitle,
+      description: data.description,
+      employmentType: data.employmentType,
+      jobType: data.jobType,
+      location: data.location,
+      workMode: data.workMode,
+      salaryMin: data.salaryMin ?? null,
+      salaryMax: data.salaryMax ?? null,
+      salaryCurrency: data.salaryCurrency || 'INR',
+      salaryPeriod: data.salaryPeriod || 'YEARLY',
+      openingCount: data.openingCount ?? null,
+      graduationYear: data.graduationYear ?? null,
+      applicationStartAt: start,
+      applicationEndAt: end,
+      driveDate: data.driveDate ? new Date(data.driveDate) : null,
+      selectionProcess: data.selectionProcess || null,
+      companyId: companyId,
+      createdByRecruiterId: recruiter.id,
+      status: DriveStatus.DRAFT,
+    };
 
   const drive = await prisma.placementDrive.create({
     data: driveData,
@@ -111,6 +123,20 @@ export async function updateDrive(userId: string, driveId: string, data: any) {
   if (data.applicationStartAt) updatedData.applicationStartAt = new Date(data.applicationStartAt);
   if (data.applicationEndAt) updatedData.applicationEndAt = new Date(data.applicationEndAt);
   if (data.driveDate) updatedData.driveDate = new Date(data.driveDate);
+
+  const start = updatedData.applicationStartAt || drive.applicationStartAt;
+  const end = updatedData.applicationEndAt || drive.applicationEndAt;
+
+  if (isNaN(start.getTime()) || isNaN(end.getTime()) || start >= end) {
+    throw new DriveServiceError(400, 'BAD_REQUEST', 'Invalid application dates');
+  }
+
+  const sMin = updatedData.salaryMin !== undefined ? updatedData.salaryMin : drive.salaryMin;
+  const sMax = updatedData.salaryMax !== undefined ? updatedData.salaryMax : drive.salaryMax;
+
+  if (sMin !== null && sMax !== null && Number(sMin) > Number(sMax)) {
+    throw new DriveServiceError(400, 'BAD_REQUEST', 'Minimum salary cannot be greater than maximum salary');
+  }
 
   const updated = await prisma.placementDrive.update({
     where: { id: driveId },
@@ -312,7 +338,7 @@ export async function listRecruiterDrives(userId: string) {
 
   return prisma.placementDrive.findMany({
     where: { companyId: { in: companyIds } },
-    include: { company: true },
+    include: { company: true, _count: { select: { applications: true } } },
     orderBy: { createdAt: 'desc' }
   });
 }
