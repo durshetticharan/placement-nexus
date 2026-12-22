@@ -17,11 +17,10 @@ import { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
 import { PrismaClient } from '@prisma/client';
 import * as atsService from '../services/ats.service';
+import { buildAiServiceUrl, getAiInternalKey } from '../services/ai.client';
 import { extractTextFromPdf } from '../utils/pdfExtractor';
 
 const prisma = new PrismaClient();
-const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:8000';
-const AI_INTERNAL_KEY = process.env.AI_INTERNAL_KEY || '';
 
 // ── Caching & Deduplication ──────────────────────────────────────────────────
 
@@ -93,9 +92,9 @@ export const analyzeResume = async (
             req.file.originalname || (isDocx ? 'resume.docx' : 'resume.pdf'),
           );
 
-          const extractRes = await fetch(`${AI_SERVICE_URL}/ai/resume/extract-text`, {
+          const extractRes = await fetch(buildAiServiceUrl('/ai/resume/extract-text'), {
             method: 'POST',
-            headers: { 'X-Internal-Key': AI_INTERNAL_KEY },
+            headers: { 'X-Internal-Key': getAiInternalKey() },
             body: form,
             signal: AbortSignal.timeout(10000),
           });

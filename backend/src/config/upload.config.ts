@@ -2,7 +2,9 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 
-const UPLOAD_DIR = path.join(process.cwd(), 'uploads', 'resumes');
+const UPLOAD_DIR = process.env.VERCEL
+  ? path.join('/tmp', 'uploads', 'resumes')
+  : path.join(process.cwd(), 'uploads', 'resumes');
 
 // Ensure directory exists
 if (!fs.existsSync(UPLOAD_DIR)) {

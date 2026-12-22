@@ -1418,7 +1418,7 @@ function ProfilesAndResumesSection({
                     </button>
                   )}
                   <a
-                    href={r.fileUrl.startsWith('http') ? r.fileUrl : `http://localhost:5000${r.fileUrl}`}
+                    href={r.fileUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="px-2.5 py-1 text-xs font-semibold bg-indigo-900/40 hover:bg-indigo-800/60 text-indigo-300 border border-indigo-700/60 rounded-lg transition-colors flex items-center gap-1"

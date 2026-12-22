@@ -124,7 +124,11 @@ export async function register(
   }
 
   // Build verification URL — raw token is only ever in the email, never stored
-  const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+  const frontendUrl =
+    process.env.FRONTEND_URL ||
+    (process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+      : 'http://localhost:5173');
   const verificationUrl = `${frontendUrl}/verify-email?token=${rawToken}`;
 
   await sendVerificationEmail(email, verificationUrl);
@@ -243,7 +247,11 @@ export async function resendVerification(email: string) {
     });
   }
 
-  const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+  const frontendUrl =
+    process.env.FRONTEND_URL ||
+    (process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+      : 'http://localhost:5173');
   const verificationUrl = `${frontendUrl}/verify-email?token=${rawToken}`;
 
   await sendVerificationEmail(email, verificationUrl);

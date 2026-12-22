@@ -31,8 +31,7 @@
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
-const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:8000';
-const AI_INTERNAL_KEY = process.env.AI_INTERNAL_KEY || '';
+import { buildAiServiceUrl, getAiInternalKey } from './ai.client';
 
 /** Score component base weights — sum to 100. */
 export const SCORE_WEIGHTS = {
@@ -1045,10 +1044,10 @@ async function tryAiExtraction(
       job_description: jobDescription,
       student_id: userId,
     };
-    const aiRes = await fetch(`${AI_SERVICE_URL}/ai/resume/analyze`, {
+    const aiRes = await fetch(buildAiServiceUrl('/ai/resume/analyze'), {
       method: 'POST',
       headers: {
-        'X-Internal-Key': AI_INTERNAL_KEY,
+        'X-Internal-Key': getAiInternalKey(),
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(payload),
@@ -1084,10 +1083,10 @@ async function tryOptioScoringEngine(
       job_description: jobDescription,
       student_id: userId,
     };
-    const res = await fetch(`${AI_SERVICE_URL}/ai/ats/score`, {
+    const res = await fetch(buildAiServiceUrl('/ai/ats/score'), {
       method: 'POST',
       headers: {
-        'X-Internal-Key': AI_INTERNAL_KEY,
+        'X-Internal-Key': getAiInternalKey(),
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(payload),
@@ -1240,10 +1239,10 @@ export async function matchResumeToJd(
       job_description: jobDescription,
       student_id: userId,
     };
-    const res = await fetch(`${AI_SERVICE_URL}/ai/resume/match`, {
+    const res = await fetch(buildAiServiceUrl('/ai/resume/match'), {
       method: 'POST',
       headers: {
-        'X-Internal-Key': AI_INTERNAL_KEY,
+        'X-Internal-Key': getAiInternalKey(),
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(payload),

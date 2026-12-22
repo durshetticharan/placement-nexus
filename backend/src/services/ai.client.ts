@@ -3,12 +3,25 @@
  * Calls the internal FastAPI AI service from the Express backend.
  * The Express backend is the ONLY caller — frontend never reaches the AI service directly.
  * All AI keys and the internal service key are server-side env vars only.
+ *
+ * On Vercel Services, AI_SERVICE_URL is injected at runtime via the service binding
+ * declared on `backend` in vercel.json — so always read it at call time, never at module load.
  */
-import * as http from 'http';
 
-const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:8000';
-const AI_INTERNAL_KEY = process.env.AI_INTERNAL_KEY || '';
-const AI_TIMEOUT_MS = parseInt(process.env.AI_TIMEOUT_SECONDS || '45', 10) * 1000;
+export function getAiServiceUrl(): string {
+  return process.env.AI_SERVICE_URL || 'http://localhost:8000';
+}
+
+export function getAiInternalKey(): string {
+  return process.env.AI_INTERNAL_KEY || '';
+}
+
+export function buildAiServiceUrl(path: string): URL {
+  const base = getAiServiceUrl();
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+  const normalizedPath = path.replace(/^\/+/, '');
+  return new URL(normalizedPath, normalizedBase);
+}
 
 interface AIClientOptions {
   method?: string;
@@ -18,64 +31,52 @@ interface AIClientOptions {
 
 async function aiRequest<T>(opts: AIClientOptions): Promise<T> {
   const { method = 'POST', path, body } = opts;
-  const payload = body ? JSON.stringify(body) : '';
+  const timeoutMs = parseInt(process.env.AI_TIMEOUT_SECONDS || '45', 10) * 1000;
+  const url = buildAiServiceUrl(path);
 
-  return new Promise<T>((resolve, reject) => {
-    const url = new URL(path, AI_SERVICE_URL);
-    const req = http.request(
-      {
-        hostname: url.hostname,
-        port: url.port || 8000,
-        path: url.pathname + url.search,
-        method,
-        headers: {
-          'Content-Type': 'application/json',
-          'Content-Length': Buffer.byteLength(payload),
-          'X-Internal-Key': AI_INTERNAL_KEY,
-        },
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Internal-Key': getAiInternalKey(),
       },
-      (res) => {
-        let data = '';
-        res.on('data', (chunk) => { data += chunk; });
-        res.on('end', () => {
-          try {
-            const parsed = JSON.parse(data);
-            if (res.statusCode && res.statusCode >= 400) {
-              reject(Object.assign(new Error(parsed.detail || 'AI service error'), {
-                code: 'AI_SERVICE_ERROR',
-                statusCode: res.statusCode,
-              }));
-            } else {
-              resolve(parsed as T);
-            }
-          } catch {
-            reject(Object.assign(new Error('AI service returned invalid JSON'), {
-              code: 'AI_INVALID_RESPONSE',
-              statusCode: 502,
-            }));
-          }
-        });
-      }
-    );
-
-    req.setTimeout(AI_TIMEOUT_MS, () => {
-      req.destroy();
-      reject(Object.assign(new Error('AI service request timed out'), {
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err: any) {
+    if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+      throw Object.assign(new Error('AI service request timed out'), {
         code: 'AI_TIMEOUT',
         statusCode: 504,
-      }));
+      });
+    }
+    throw Object.assign(new Error(`AI service unreachable: ${err?.message || err}`), {
+      code: 'AI_UNAVAILABLE',
+      statusCode: 503,
     });
+  }
 
-    req.on('error', (err) => {
-      reject(Object.assign(new Error(`AI service unreachable: ${err.message}`), {
-        code: 'AI_UNAVAILABLE',
-        statusCode: 503,
-      }));
+  const data = await res.text();
+  let parsed: any;
+  try {
+    parsed = JSON.parse(data);
+  } catch {
+    throw Object.assign(new Error('AI service returned invalid JSON'), {
+      code: 'AI_INVALID_RESPONSE',
+      statusCode: 502,
     });
+  }
 
-    if (payload) req.write(payload);
-    req.end();
-  });
+  if (res.status >= 400) {
+    throw Object.assign(new Error(parsed?.detail || 'AI service error'), {
+      code: 'AI_SERVICE_ERROR',
+      statusCode: res.status,
+    });
+  }
+
+  return parsed as T;
 }
 
 export async function checkAIHealth(): Promise<{ status: string; provider: string }> {

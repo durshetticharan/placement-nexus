@@ -90,7 +90,11 @@ export async function sendVerificationEmail(email: string, verificationUrl: stri
 // ─── Send Password Reset Email ────────────────────────────────────────────────
 
 export async function sendPasswordResetEmail(email: string, resetToken: string): Promise<void> {
-  const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+  const frontendUrl =
+    process.env.FRONTEND_URL ||
+    (process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+      : 'http://localhost:5173');
   const resetLink = `${frontendUrl}/reset-password?token=${resetToken}`;
   
   const mailOptions = {

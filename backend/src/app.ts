@@ -4,7 +4,7 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import pinoHttp from 'pino-http';
 import cookieParser from 'cookie-parser';
-import path from 'path';
+import { UPLOAD_DIR } from './config/upload.config';
 import healthRoutes from './routes/health.routes';
 import authRoutes from './routes/auth.routes';
 import recruiterRoutes from './routes/recruiter.routes';
@@ -59,9 +59,17 @@ app.use(helmet({
 // ─── CORS ────────────────────────────────────────────────────────────────────
 // In production, CORS_ORIGIN env var must be set to the deployed frontend origin.
 // Never use wildcard (*) with credentials: true.
-const allowedOrigins = process.env.CORS_ORIGIN
-  ? process.env.CORS_ORIGIN.split(',').map((o) => o.trim())
-  : ['http://localhost:5173'];
+const allowedOrigins = Array.from(
+  new Set([
+    ...(process.env.CORS_ORIGIN
+      ? process.env.CORS_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean)
+      : ['http://localhost:5173']),
+    ...(process.env.VERCEL_URL ? [`https://${process.env.VERCEL_URL}`] : []),
+    ...(process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? [`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`]
+      : []),
+  ]),
+);
 
 app.use(cors({
   origin: (origin, callback) => {
@@ -137,7 +145,7 @@ app.use(cookieParser());
 
 // ─── Static File Service (Resume Downloads) ─────────────────────────────────
 // Only serve uploads; never expose other directories
-app.use('/uploads/resumes', express.static(path.join(process.cwd(), 'uploads', 'resumes'), {
+app.use('/uploads/resumes', express.static(UPLOAD_DIR, {
   // Prevent directory listings
   index: false,
 }));
